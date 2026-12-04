@@ -1,0 +1,10 @@
+{
+  "appId": "com.cookieoperation.mintet",
+  "appName": "Mintet",
+  "webDir": "www",
+  "server": {
+    "url": "http://100.118.70.8:3000",
+    "cleartext": true,
+    "allowNavigation": ["100.118.70.8"]
+  }
+}

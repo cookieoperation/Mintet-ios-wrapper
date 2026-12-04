@@ -1,0 +1,26 @@
+{
+  "dependencies": {
+    "@capacitor/cli": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/ios": "^9.0.0"
+  },
+  "name": "mintet-ios-wrapper",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cookieoperation/Mintet-ios-wrapper.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/cookieoperation/Mintet-ios-wrapper/issues"
+  },
+  "homepage": "https://github.com/cookieoperation/Mintet-ios-wrapper#readme"
+}
