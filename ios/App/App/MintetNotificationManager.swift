@@ -25,10 +25,40 @@ final class MintetNotificationManager: NSObject {
     private let serverURL: URL
 
     private override init() {
-        let configured = Bundle.main.object(forInfoDictionaryKey: "MintetServerURL") as? String
-        serverURL = URL(string: configured ?? "http://100.118.70.8:3000")
-            ?? URL(string: "http://100.118.70.8:3000")!
+        serverURL = MintetNotificationManager.resolveServerURL()
         super.init()
+    }
+
+    /// Prefer the URL Capacitor actually loads in the web view so the
+    /// notification manager can never drift from the app's configured server.
+    private static func resolveServerURL() -> URL {
+        if let bundledURL = bundledServerURL() {
+            return bundledURL
+        }
+
+        if let configured = Bundle.main.object(forInfoDictionaryKey: "MintetServerURL") as? String,
+           let url = URL(string: configured),
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            return url
+        }
+
+        return URL(string: "http://localhost:3000")!
+    }
+
+    private static func bundledServerURL() -> URL? {
+        guard let configURL = Bundle.main.url(forResource: "capacitor.config", withExtension: "json"),
+              let data = try? Data(contentsOf: configURL),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let server = object["server"] as? [String: Any],
+              let urlString = server["url"] as? String,
+              let url = URL(string: urlString),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return nil
+        }
+
+        return url
     }
 
     /// Call once during application launch, before the app finishes launching.
@@ -83,7 +113,16 @@ final class MintetNotificationManager: NSObject {
     }
 
     @objc private func appDidBecomeActive() {
+        // Force a fresh connection. An SSE task can survive a suspend in a
+        // half-dead state where no error is reported, which would otherwise
+        // leave the app receiving no events for the whole foreground session.
+        stopStream()
         startStream()
+
+        // SSE is only alive while the app is active, so compare the latest
+        // status again on every foreground. This catches anything posted while
+        // the app was suspended, even if iOS never ran the background task.
+        pollStatus(notify: true)
         scheduleBackgroundRefresh()
     }
 
@@ -154,7 +193,10 @@ final class MintetNotificationManager: NSObject {
         }
     }
 
-    func pollStatus(completion: ((Bool) -> Void)? = nil) {
+    func pollStatus(
+        notify: Bool = true,
+        completion: ((Bool) -> Void)? = nil
+    ) {
         var request = URLRequest(
             url: serverURL.appendingPathComponent("api/status/latest")
         )
@@ -174,7 +216,7 @@ final class MintetNotificationManager: NSObject {
 
             do {
                 let status = try JSONDecoder().decode(MintetStatus.self, from: data)
-                self.apply(status: status, notify: true)
+                self.apply(status: status, notify: notify)
                 completion?(true)
             } catch {
                 completion?(false)
@@ -241,20 +283,29 @@ final class MintetNotificationManager: NSObject {
         let body = payload["body"] as? String ?? ""
         let data = payload["data"] as? [String: Any] ?? [:]
 
-        if eventName == "leaderboard.first_place_changed" {
+        switch eventName {
+        case "leaderboard.first_place_changed":
             let status = MintetStatus(
                 firstPlace: data["firstPlace"] as? String,
                 latestNewsId: nil,
                 latestNewsTitle: nil
             )
             apply(status: status, notify: true, fallbackTitle: title, fallbackBody: body)
-        } else if eventName == "news.created" {
+
+        case "news.created":
             let status = MintetStatus(
                 firstPlace: nil,
                 latestNewsId: data["latestNewsId"] as? Int,
                 latestNewsTitle: data["latestNewsTitle"] as? String
             )
             apply(status: status, notify: true, fallbackTitle: title, fallbackBody: body)
+
+        default:
+            // Includes notification.test, which is sent by the admin test
+            // endpoint. Generic events still produce a visible notification.
+            if !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                notifyUser(title: title, body: body)
+            }
         }
     }
 
@@ -309,7 +360,11 @@ final class MintetNotificationManager: NSObject {
 
         if eventName == "snapshot" {
             if let status = try? JSONDecoder().decode(MintetStatus.self, from: payloadData) {
-                apply(status: status, notify: false)
+                // Notify when the snapshot differs from the last state we
+                // stored. This is how changes made while the app was closed or
+                // suspended are surfaced on the next launch/foreground.
+                // A fresh install has no stored state, so it seeds silently.
+                apply(status: status, notify: true)
             }
             return
         }
