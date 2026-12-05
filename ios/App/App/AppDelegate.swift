@@ -3,6 +3,9 @@ import Capacitor
 
 class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        MintetNotificationManager.shared.registerBackgroundTask()
+        MintetNotificationManager.shared.configure()
+
         return true
     }
 
