@@ -11,20 +11,19 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
 
-    /// WKWebView inherits the app's audio session, whose default category is
-    /// silenced by the ring/silent switch and stops when the screen locks, which
-    /// makes web audio look broken. Playback keeps media audible; mixing avoids
-    /// interrupting other apps.
+    /// WKWebView renders audio through the app's audio session. Setting the
+    /// category alone is not enough: until the session is active, web audio
+    /// reports "running" while nothing reaches the speakers.
     private func configureAudioSession() {
         do {
-            try AVAudioSession.sharedInstance().setCategory(
-                .playback,
-                mode: .default,
-                options: [.mixWithOthers]
-            )
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default)
+            try session.setActive(true)
         } catch {
             NSLog("[Mintet] unable to configure audio session: \(error.localizedDescription)")
         }
+
+        MintetNotificationManager.shared.reportAudioSessionState()
     }
 
     func application(

@@ -1,3 +1,4 @@
+import AVFAudio
 import BackgroundTasks
 import Foundation
 import UIKit
@@ -88,6 +89,16 @@ final class MintetNotificationManager: NSObject {
             selector: #selector(appDidEnterBackground),
             name: UIApplication.didEnterBackgroundNotification,
             object: nil
+        )
+    }
+
+    /// Reports the native audio session so silent web audio can be diagnosed
+    /// from the server log (volume, category, other-audio, silent switch).
+    func reportAudioSessionState() {
+        let session = AVAudioSession.sharedInstance()
+        report(
+            "audio-session",
+            detail: "category=\(session.category.rawValue) mode=\(session.mode.rawValue) options=\(session.categoryOptions.rawValue) active=\(session.isActive) volume=\(session.outputVolume) otherAudio=\(session.isOtherAudioPlaying) silenced=\(session.secondaryAudioShouldBeSilencedHint)"
         )
     }
 
