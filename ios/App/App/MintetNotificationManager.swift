@@ -16,11 +16,19 @@ final class MintetNotificationManager: NSObject {
     private let firstPlaceKey = "mintet.notifications.firstPlace"
     private let latestNewsIdKey = "mintet.notifications.latestNewsId"
     private let latestNewsTitleKey = "mintet.notifications.latestNewsTitle"
+    private let diagnosticsVersionKey = "mintet.notifications.diagnosticsVersion"
     private let stateQueue = DispatchQueue(label: "com.mintet.notifications.state")
+
+    /// Bump to re-run the on-device notification self-test after a build that
+    /// changes notification behavior. Lets a device confirm permission and
+    /// foreground presentation without relying on the server.
+    private let currentDiagnosticsVersion = 1
+    private static let clientIdentifier = "ios-wrapper/1.0"
 
     private var streamTask: URLSessionDataTask?
     private var streamSession: URLSession?
     private var streamBuffer = Data()
+    private var hasShownDeniedAlert = false
 
     private let serverURL: URL
 
@@ -64,7 +72,8 @@ final class MintetNotificationManager: NSObject {
     /// Call once during application launch, before the app finishes launching.
     func configure() {
         UNUserNotificationCenter.current().delegate = self
-        requestNotificationAuthorization()
+        refreshNotificationAuthorization()
+        NSLog("[Mintet] notification manager configured for \(serverURL.absoluteString)")
 
         NotificationCenter.default.addObserver(
             self,
@@ -106,10 +115,107 @@ final class MintetNotificationManager: NSObject {
         }
     }
 
-    private func requestNotificationAuthorization() {
-        UNUserNotificationCenter.current().requestAuthorization(
-            options: [.alert, .sound, .badge]
-        ) { _, _ in }
+    /// Checks the real permission state instead of assuming the prompt was
+    /// accepted. Denied permission is the most common reason a sideloaded
+    /// build shows nothing even though the network side is healthy.
+    private func refreshNotificationAuthorization() {
+        let center = UNUserNotificationCenter.current()
+
+        center.getNotificationSettings { [weak self] settings in
+            guard let self else { return }
+
+            NSLog("[Mintet] notification authorization status: \(settings.authorizationStatus.rawValue)")
+
+            switch settings.authorizationStatus {
+            case .notDetermined:
+                center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+                    if let error {
+                        NSLog("[Mintet] notification authorization failed: \(error.localizedDescription)")
+                    }
+                    NSLog("[Mintet] notification authorization granted: \(granted)")
+
+                    DispatchQueue.main.async {
+                        if granted {
+                            self.runOnDeviceSelfTestIfNeeded()
+                        } else {
+                            self.presentNotificationsDisabledAlert()
+                        }
+                    }
+                }
+
+            case .denied:
+                DispatchQueue.main.async {
+                    self.presentNotificationsDisabledAlert()
+                }
+
+            case .authorized, .provisional, .ephemeral:
+                DispatchQueue.main.async {
+                    self.runOnDeviceSelfTestIfNeeded()
+                }
+
+            @unknown default:
+                break
+            }
+        }
+    }
+
+    /// Proves permission and foreground presentation work without involving
+    /// the server. Runs once per diagnostics version so reinstalling a fresh
+    /// build gives a clear yes/no signal.
+    private func runOnDeviceSelfTestIfNeeded() {
+        guard defaults.integer(forKey: diagnosticsVersionKey) < currentDiagnosticsVersion else {
+            return
+        }
+
+        defaults.set(currentDiagnosticsVersion, forKey: diagnosticsVersionKey)
+        NSLog("[Mintet] scheduling on-device notification self-test")
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            self?.notifyUser(
+                title: "Mintet notifications are working",
+                body: "This test was generated on your device, so alerts are enabled."
+            )
+        }
+    }
+
+    private func presentNotificationsDisabledAlert() {
+        guard !hasShownDeniedAlert else { return }
+        hasShownDeniedAlert = true
+
+        let show = { [weak self] in
+            guard let self else { return }
+
+            guard let scene = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive }),
+                  let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first,
+                  let root = window.rootViewController else {
+                self.hasShownDeniedAlert = false
+                return
+            }
+
+            guard root.presentedViewController == nil else { return }
+
+            let alert = UIAlertController(
+                title: "Notifications are turned off",
+                message: "Mintet cannot show news or leaderboard alerts until notifications are allowed. Open Settings and enable Notifications for Mintet.",
+                preferredStyle: .alert
+            )
+
+            alert.addAction(UIAlertAction(title: "Open Settings", style: .default) { _ in
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            })
+            alert.addAction(UIAlertAction(title: "Later", style: .cancel))
+            root.present(alert, animated: true)
+        }
+
+        if Thread.isMainThread {
+            show()
+        } else {
+            DispatchQueue.main.async(execute: show)
+        }
     }
 
     @objc private func appDidBecomeActive() {
@@ -123,6 +229,7 @@ final class MintetNotificationManager: NSObject {
         // status again on every foreground. This catches anything posted while
         // the app was suspended, even if iOS never ran the background task.
         pollStatus(notify: true)
+        refreshNotificationAuthorization()
         scheduleBackgroundRefresh()
     }
 
@@ -143,6 +250,7 @@ final class MintetNotificationManager: NSObject {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        request.setValue(Self.clientIdentifier, forHTTPHeaderField: "X-Mintet-Client")
 
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 60 * 60
@@ -156,6 +264,7 @@ final class MintetNotificationManager: NSObject {
 
         streamSession = session
         streamBuffer.removeAll(keepingCapacity: true)
+        NSLog("[Mintet] opening SSE stream at \(request.url?.absoluteString ?? "unknown")")
         streamTask = session.dataTask(with: request)
         streamTask?.resume()
     }
@@ -203,6 +312,7 @@ final class MintetNotificationManager: NSObject {
         request.timeoutInterval = 20
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(Self.clientIdentifier, forHTTPHeaderField: "X-Mintet-Client")
 
         URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
             guard let self,
@@ -321,7 +431,13 @@ final class MintetNotificationManager: NSObject {
             trigger: nil
         )
 
-        UNUserNotificationCenter.current().add(request)
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error {
+                NSLog("[Mintet] failed to queue local notification: \(error.localizedDescription)")
+            } else {
+                NSLog("[Mintet] local notification queued: \(title)")
+            }
+        }
     }
 
     // MARK: - SSE parsing
@@ -392,6 +508,19 @@ extension MintetNotificationManager: URLSessionDataDelegate {
     func urlSession(
         _ session: URLSession,
         dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        if let httpResponse = response as? HTTPURLResponse {
+            NSLog("[Mintet] SSE response status: \(httpResponse.statusCode)")
+        }
+
+        completionHandler(.allow)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
         didReceive data: Data
     ) {
         streamBuffer.append(data)
@@ -403,6 +532,12 @@ extension MintetNotificationManager: URLSessionDataDelegate {
         task: URLSessionTask,
         didCompleteWithError error: Error?
     ) {
+        if let error {
+            NSLog("[Mintet] SSE stream ended: \(error.localizedDescription)")
+        } else {
+            NSLog("[Mintet] SSE stream ended without error")
+        }
+
         streamTask = nil
         streamSession?.invalidateAndCancel()
         streamSession = nil

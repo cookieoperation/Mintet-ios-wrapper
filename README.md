@@ -28,7 +28,15 @@ Instead:
   as a local notification, which is useful for checking setup.
 
 Notification permission is requested on first launch. If notifications were
-previously denied, enable them in iOS Settings → Mintet → Notifications.
+previously denied, the app shows an alert with a shortcut to Settings. On the
+first launch after this diagnostics version, the app also posts a local
+"Mintet notifications are working" notification about three seconds after
+opening. If that does not appear, the problem is permission or device settings,
+not the server.
+
+The app identifies itself to the server as `ios-wrapper/1.0` through the
+`X-Mintet-Client` header. The server logs SSE connections with that header, so
+you can confirm the installed build is actually connected.
 
 ## Build
 
