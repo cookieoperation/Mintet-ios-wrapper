@@ -58,6 +58,29 @@ playing a silent clip, the legacy way of moving Web Audio to the media route.
 `AppDelegate` also re-activates the native `AVAudioSession` after interruptions,
 media services resets, and whenever the app becomes active again.
 
+## Live Activities (Dynamic Island / Lock Screen)
+
+Playing Pacman Rush or Money Quest shows a Live Activity: the Dynamic Island on
+iPhone, and a Lock Screen banner on iPhone and iPad. It displays the game, the
+player's score (fruit or gold), the clock, the room size and the current status
+(waiting, playing, question time, finished).
+
+- `ios/App/MintetWidgets` is the WidgetKit extension with the Dynamic Island
+  and Lock Screen UI.
+- `ios/App/Shared/MintetGameActivityAttributes.swift` is compiled into both the
+  app and the extension so they share the activity state type.
+- `ios/App/App/MintetLiveActivityManager.swift` starts, updates and ends the
+  activity through ActivityKit.
+- The document-start script in `CapacitorView.swift` watches the game screens
+  and posts state changes to the app, so the remote web app needs no changes.
+  The widget counts the clock down by itself; the app only pushes when the game
+  state changes (or every 15 seconds to re-sync).
+
+Live Activities require iOS 16.1+, so the deployment target is 16.2. Dynamic
+Island needs an iPhone 14 Pro or newer; iPad shows the Lock Screen presentation
+on iPadOS 17+. If Live Activities are disabled in Settings, the game keeps
+working without one.
+
 ## Build
 
 ```bash
