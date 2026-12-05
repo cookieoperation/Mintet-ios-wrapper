@@ -22,13 +22,14 @@ final class MintetNotificationManager: NSObject {
     /// Bump to re-run the on-device notification self-test after a build that
     /// changes notification behavior. Lets a device confirm permission and
     /// foreground presentation without relying on the server.
-    private let currentDiagnosticsVersion = 1
-    private static let clientIdentifier = "ios-wrapper/1.0"
+    private let currentDiagnosticsVersion = 2
+    private static let clientIdentifier = "ios-wrapper/1.1"
 
     private var streamTask: URLSessionDataTask?
     private var streamSession: URLSession?
     private var streamBuffer = Data()
     private var hasShownDeniedAlert = false
+    private var hasShownDiagnosticAlert = false
 
     private let serverURL: URL
 
@@ -125,6 +126,7 @@ final class MintetNotificationManager: NSObject {
             guard let self else { return }
 
             NSLog("[Mintet] notification authorization status: \(settings.authorizationStatus.rawValue)")
+            self.report("settings", settings: settings)
 
             switch settings.authorizationStatus {
             case .notDetermined:
@@ -133,6 +135,10 @@ final class MintetNotificationManager: NSObject {
                         NSLog("[Mintet] notification authorization failed: \(error.localizedDescription)")
                     }
                     NSLog("[Mintet] notification authorization granted: \(granted)")
+                    self.report(
+                        "authorization",
+                        detail: "granted=\(granted) error=\(error?.localizedDescription ?? "none")"
+                    )
 
                     DispatchQueue.main.async {
                         if granted {
@@ -215,6 +221,93 @@ final class MintetNotificationManager: NSObject {
             show()
         } else {
             DispatchQueue.main.async(execute: show)
+        }
+    }
+
+    private func presentDiagnosticAlert(title: String, message: String) {
+        guard !hasShownDiagnosticAlert else { return }
+        hasShownDiagnosticAlert = true
+
+        DispatchQueue.main.async {
+            guard let scene = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive }),
+                  let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first,
+                  let root = window.rootViewController,
+                  root.presentedViewController == nil else {
+                return
+            }
+
+            let alert = UIAlertController(
+                title: title,
+                message: message,
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            root.present(alert, animated: true)
+        }
+    }
+
+    /// Posts device-side notification state to the server so failures are
+    /// visible without Xcode or a Mac. Best-effort only.
+    private func report(
+        _ event: String,
+        detail: String? = nil,
+        settings: UNNotificationSettings? = nil
+    ) {
+        DispatchQueue.main.async {
+            let appState = UIApplication.shared.applicationState
+
+            var payload: [String: Any] = [
+                "event": event,
+                "build": Self.clientIdentifier,
+                "server": self.serverURL.absoluteString,
+                "appState": Self.describe(appState: appState)
+            ]
+
+            if let detail {
+                payload["detail"] = detail
+            }
+
+            if let settings {
+                payload["authorizationStatus"] = settings.authorizationStatus.rawValue
+                payload["alertSetting"] = settings.alertSetting.rawValue
+                payload["soundSetting"] = settings.soundSetting.rawValue
+                payload["badgeSetting"] = settings.badgeSetting.rawValue
+                payload["notificationCenterSetting"] = settings.notificationCenterSetting.rawValue
+                payload["showPreviewsSetting"] = settings.showPreviewsSetting.rawValue
+                payload["alertStyle"] = settings.alertStyle.rawValue
+                payload["scheduledDeliverySetting"] = settings.scheduledDeliverySetting.rawValue
+                payload["timeSensitiveSetting"] = settings.timeSensitiveSetting.rawValue
+            }
+
+            guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+                return
+            }
+
+            var request = URLRequest(
+                url: self.serverURL.appendingPathComponent("api/notifications/client-report")
+            )
+            request.httpMethod = "POST"
+            request.timeoutInterval = 10
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(Self.clientIdentifier, forHTTPHeaderField: "X-Mintet-Client")
+            request.httpBody = body
+
+            URLSession.shared.dataTask(with: request).resume()
+        }
+    }
+
+    private static func describe(appState: UIApplication.State) -> String {
+        switch appState {
+        case .active:
+            return "active"
+        case .inactive:
+            return "inactive"
+        case .background:
+            return "background"
+        @unknown default:
+            return "unknown"
         }
     }
 
@@ -434,8 +527,14 @@ final class MintetNotificationManager: NSObject {
         UNUserNotificationCenter.current().add(request) { error in
             if let error {
                 NSLog("[Mintet] failed to queue local notification: \(error.localizedDescription)")
+                self.report("schedule-failed", detail: error.localizedDescription)
+                self.presentDiagnosticAlert(
+                    title: "Notification failed",
+                    message: error.localizedDescription
+                )
             } else {
                 NSLog("[Mintet] local notification queued: \(title)")
+                self.report("scheduled", detail: title)
             }
         }
     }
@@ -558,6 +657,8 @@ extension MintetNotificationManager: UNUserNotificationCenterDelegate {
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        report("presented", detail: notification.request.content.title)
+
         if #available(iOS 14.0, *) {
             completionHandler([.banner, .list, .sound])
         } else {
