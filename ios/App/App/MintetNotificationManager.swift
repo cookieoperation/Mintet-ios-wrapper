@@ -619,7 +619,9 @@ final class MintetNotificationManager: NSObject {
             center.getPendingNotificationRequests { pending in
                 center.getDeliveredNotifications { delivered in
                     let isPending = pending.contains { $0.identifier == identifier }
-                    let isDelivered = delivered.contains { $0.identifier == identifier }
+                    let isDelivered = delivered.contains {
+                        $0.request.identifier == identifier
+                    }
                     let delegateIsSelf = (center.delegate as AnyObject?) === self
 
                     self.report(
