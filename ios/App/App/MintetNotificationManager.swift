@@ -619,81 +619,87 @@ final class MintetNotificationManager: NSObject {
     /// notification presentation behavior.
     private func presentInAppBanner(title: String, body: String) {
         DispatchQueue.main.async {
-            guard let scene = UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene })
-                .first(where: { $0.activationState == .foregroundActive }),
-                  let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first else {
-                return
+            // With multi-window enabled every active scene needs its own
+            // banner; picking only the first would silently skip the others.
+            let windows = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .filter { $0.activationState == .foregroundActive }
+                .compactMap { $0.windows.first(where: { $0.isKeyWindow }) ?? $0.windows.first }
+
+            for window in windows {
+                self.addBanner(title: title, body: body, to: window)
             }
+        }
+    }
 
-            let banner = UIView()
-            banner.backgroundColor = .secondarySystemBackground
-            banner.layer.cornerRadius = 16
-            banner.layer.cornerCurve = .continuous
-            banner.layer.shadowColor = UIColor.black.cgColor
-            banner.layer.shadowOpacity = 0.18
-            banner.layer.shadowRadius = 12
-            banner.layer.shadowOffset = CGSize(width: 0, height: 6)
-            banner.translatesAutoresizingMaskIntoConstraints = false
+    private func addBanner(title: String, body: String, to window: UIWindow) {
+        let banner = UIView()
+        banner.backgroundColor = .secondarySystemBackground
+        banner.layer.cornerRadius = 16
+        banner.layer.cornerCurve = .continuous
+        banner.layer.shadowColor = UIColor.black.cgColor
+        banner.layer.shadowOpacity = 0.18
+        banner.layer.shadowRadius = 12
+        banner.layer.shadowOffset = CGSize(width: 0, height: 6)
+        banner.translatesAutoresizingMaskIntoConstraints = false
 
-            let titleLabel = UILabel()
-            titleLabel.text = title
-            titleLabel.font = .preferredFont(forTextStyle: .headline)
-            titleLabel.textColor = .label
-            titleLabel.numberOfLines = 1
+        let titleLabel = UILabel()
+        titleLabel.text = title
+        titleLabel.font = .preferredFont(forTextStyle: .headline)
+        titleLabel.textColor = .label
+        titleLabel.numberOfLines = 1
 
-            let bodyLabel = UILabel()
-            bodyLabel.text = body
-            bodyLabel.font = .preferredFont(forTextStyle: .subheadline)
-            bodyLabel.textColor = .secondaryLabel
-            bodyLabel.numberOfLines = 2
+        let bodyLabel = UILabel()
+        bodyLabel.text = body
+        bodyLabel.font = .preferredFont(forTextStyle: .subheadline)
+        bodyLabel.textColor = .secondaryLabel
+        bodyLabel.numberOfLines = 2
 
-            let stack = UIStackView(arrangedSubviews: [titleLabel, bodyLabel])
-            stack.axis = .vertical
-            stack.spacing = 2
-            stack.translatesAutoresizingMaskIntoConstraints = false
+        let stack = UIStackView(arrangedSubviews: [titleLabel, bodyLabel])
+        stack.axis = .vertical
+        stack.spacing = 2
+        stack.translatesAutoresizingMaskIntoConstraints = false
 
-            banner.addSubview(stack)
-            window.addSubview(banner)
+        banner.addSubview(stack)
+        window.addSubview(banner)
 
-            NSLayoutConstraint.activate([
-                banner.leadingAnchor.constraint(
-                    equalTo: window.safeAreaLayoutGuide.leadingAnchor,
-                    constant: 12
-                ),
-                banner.trailingAnchor.constraint(
-                    equalTo: window.safeAreaLayoutGuide.trailingAnchor,
-                    constant: -12
-                ),
-                banner.topAnchor.constraint(
-                    equalTo: window.safeAreaLayoutGuide.topAnchor,
-                    constant: 8
-                ),
-                stack.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 16),
-                stack.trailingAnchor.constraint(equalTo: banner.trailingAnchor, constant: -16),
-                stack.topAnchor.constraint(equalTo: banner.topAnchor, constant: 12),
-                stack.bottomAnchor.constraint(equalTo: banner.bottomAnchor, constant: -12)
-            ])
+        NSLayoutConstraint.activate([
+            banner.leadingAnchor.constraint(
+                equalTo: window.safeAreaLayoutGuide.leadingAnchor,
+                constant: 12
+            ),
+            banner.trailingAnchor.constraint(
+                equalTo: window.safeAreaLayoutGuide.trailingAnchor,
+                constant: -12
+            ),
+            banner.topAnchor.constraint(
+                equalTo: window.safeAreaLayoutGuide.topAnchor,
+                constant: 8
+            ),
+            stack.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: banner.trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: banner.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: banner.bottomAnchor, constant: -12)
+        ])
 
-            banner.alpha = 0
-            banner.transform = CGAffineTransform(translationX: 0, y: -24)
-            UIView.animate(withDuration: 0.25) {
-                banner.alpha = 1
-                banner.transform = .identity
-            }
+        banner.alpha = 0
+        banner.transform = CGAffineTransform(translationX: 0, y: -24)
+        UIView.animate(withDuration: 0.25) {
+            banner.alpha = 1
+            banner.transform = .identity
+        }
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-                UIView.animate(
-                    withDuration: 0.25,
-                    animations: {
-                        banner.alpha = 0
-                        banner.transform = CGAffineTransform(translationX: 0, y: -24)
-                    },
-                    completion: { _ in
-                        banner.removeFromSuperview()
-                    }
-                )
-            }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            UIView.animate(
+                withDuration: 0.25,
+                animations: {
+                    banner.alpha = 0
+                    banner.transform = CGAffineTransform(translationX: 0, y: -24)
+                },
+                completion: { _ in
+                    banner.removeFromSuperview()
+                }
+            )
         }
     }
 
