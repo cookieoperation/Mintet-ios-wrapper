@@ -22,8 +22,8 @@ final class MintetNotificationManager: NSObject {
     /// Bump to re-run the on-device notification self-test after a build that
     /// changes notification behavior. Lets a device confirm permission and
     /// foreground presentation without relying on the server.
-    private let currentDiagnosticsVersion = 4
-    private static let clientIdentifier = "ios-wrapper/1.3"
+    private let currentDiagnosticsVersion = 5
+    private static let clientIdentifier = "ios-wrapper/1.4"
 
     private var streamTask: URLSessionDataTask?
     private var streamSession: URLSession?
@@ -31,10 +31,6 @@ final class MintetNotificationManager: NSObject {
     private var hasShownDeniedAlert = false
     private var hasShownDiagnosticAlert = false
     private var isSelfTestScheduled = false
-    /// Notifications scheduled while the app may be foreground. If the system
-    /// never calls `willPresent`, the entry stays here and a timer shows an
-    /// in-app fallback banner so a foreground alert is never silently lost.
-    private var pendingForeground: [String: String] = [:]
 
     private let serverURL: URL
 
@@ -555,15 +551,8 @@ final class MintetNotificationManager: NSObject {
         center.delegate = self
         let delegateIsSelf = (center.delegate as AnyObject?) === self
 
-        DispatchQueue.main.async {
-            self.pendingForeground[identifier] = title
-        }
-
         center.add(request) { error in
             if let error {
-                DispatchQueue.main.async {
-                    self.pendingForeground.removeValue(forKey: identifier)
-                }
                 NSLog("[Mintet] failed to queue local notification: \(error.localizedDescription)")
                 self.report(
                     "schedule-failed",
@@ -580,31 +569,23 @@ final class MintetNotificationManager: NSObject {
                     detail: "\(title) delegateIsSelf=\(delegateIsSelf)"
                 )
                 self.reportDeliveryState(identifier: identifier, expectedTitle: title)
-                self.scheduleForegroundFallback(identifier: identifier, body: body)
+                self.presentInAppBannerIfActive(title: title, body: body)
             }
         }
     }
 
-    /// If `willPresent` has not fired shortly after scheduling, the system is
-    /// not presenting the notification even though the app is foreground.
-    /// Show an in-app banner so the alert is still visible, and report it.
-    private func scheduleForegroundFallback(identifier: String, body: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-            guard let self, let title = self.pendingForeground[identifier] else {
+    /// iOS can accept the notification, call `willPresent`, and still show
+    /// nothing (Focus, Scheduled Summary, or an iPadOS presentation quirk).
+    /// While the app is open the in-app banner is the only surface we control,
+    /// so show it unconditionally instead of trusting the system banner.
+    private func presentInAppBannerIfActive(title: String, body: String) {
+        DispatchQueue.main.async {
+            guard UIApplication.shared.applicationState == .active else {
                 return
             }
 
-            self.pendingForeground.removeValue(forKey: identifier)
-
-            let state = UIApplication.shared.applicationState
-            self.report(
-                "presented-fallback",
-                detail: "\(title) appState=\(Self.describe(appState: state))"
-            )
-
-            if state == .active {
-                self.presentInAppBanner(title: title, body: body)
-            }
+            self.report("in-app-banner", detail: title)
+            self.presentInAppBanner(title: title, body: body)
         }
     }
 
@@ -834,17 +815,15 @@ extension MintetNotificationManager: UNUserNotificationCenterDelegate {
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        let identifier = notification.request.identifier
-        DispatchQueue.main.async { [weak self] in
-            self?.pendingForeground.removeValue(forKey: identifier)
-        }
-
         report("presented", detail: notification.request.content.title)
 
+        // The in-app banner is shown separately while the app is active, so
+        // only add this to Notification Center to avoid a duplicate banner on
+        // devices where the system banner is not suppressed.
         if #available(iOS 14.0, *) {
-            completionHandler([.banner, .list, .sound])
+            completionHandler([.list])
         } else {
-            completionHandler([.alert, .sound])
+            completionHandler([])
         }
     }
 }
