@@ -38,6 +38,26 @@ The app identifies itself to the server as `ios-wrapper/1.0` through the
 `X-Mintet-Client` header. The server logs SSE connections with that header, so
 you can confirm the installed build is actually connected.
 
+## How audio works
+
+The web app uses two different audio paths, which iOS treats differently:
+
+- The pronunciation on the home page is a plain `<audio>` element. iOS routes
+  it to the media channel, so it plays normally.
+- Every other sound (buttons, pack openings, alerts) uses Web Audio via
+  Tone.js. iOS routes Web Audio to the ringer channel, which the silent switch
+  mutes and which WKWebView suspends until a user gesture. After an
+  interruption (call, Siri, lock screen) it can stay suspended forever.
+
+`MintetBridgeViewController` injects a script into every page before it runs
+(see `ios/App/App/CapacitorView.swift`). The script sets
+`navigator.audioSession.type = "playback"` inside a user gesture (iOS 17+),
+tracks every `AudioContext`, and resumes suspended or interrupted contexts from
+a capture-phase gesture listener. On older iOS versions it falls back to
+playing a silent clip, the legacy way of moving Web Audio to the media route.
+`AppDelegate` also re-activates the native `AVAudioSession` after interruptions,
+media services resets, and whenever the app becomes active again.
+
 ## Build
 
 ```bash
