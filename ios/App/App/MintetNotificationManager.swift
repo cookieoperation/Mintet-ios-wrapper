@@ -98,7 +98,7 @@ final class MintetNotificationManager: NSObject {
         let session = AVAudioSession.sharedInstance()
         report(
             "audio-session",
-            detail: "category=\(session.category.rawValue) mode=\(session.mode.rawValue) options=\(session.categoryOptions.rawValue) active=\(session.isActive) volume=\(session.outputVolume) otherAudio=\(session.isOtherAudioPlaying) silenced=\(session.secondaryAudioShouldBeSilencedHint)"
+            detail: "category=\(session.category.rawValue) mode=\(session.mode.rawValue) options=\(session.categoryOptions.rawValue) volume=\(session.outputVolume) otherAudio=\(session.isOtherAudioPlaying) silenced=\(session.secondaryAudioShouldBeSilencedHint)"
         )
     }
 
